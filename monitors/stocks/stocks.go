@@ -372,14 +372,18 @@ type notedMove struct {
 	Ended bool `json:"ended,omitempty"`
 }
 
+// endsUnder is how far under the first level (as a fraction of movePct) a
+// move must fall before its event ends: with movePct 3, under 2%.
+const endsUnder = 2.0 / 3
+
 // revived is how long a move's event shows again once it's back past its
 // level, as long as clients keep a new one.
 const revived = 24 * time.Hour
 
 // moveUpdates keeps the day's move events for q up to date as its price
 // changes: while the move's still past its level the event shows the
-// latest figures; once it's fallen back under the first level (movePct)
-// the event is ended (until now), so clients drop it, and if it passes
+// latest figures; once it's fallen well back under the first level
+// (endsUnder of movePct) the event is ended (until now), so clients drop it, and if it passes
 // that again it shows again. A move that's passed a higher level
 // since replaces its lower one: that event is ended (until now) and
 // forgotten, so Recent shows one per symbol and direction. news are the
@@ -433,9 +437,10 @@ func (m *Monitor) moveUpdates(q quote, now time.Time, news []monitor.Event, move
 			continue // first raised just now: it says this already
 		}
 		ev := monitor.Event{Key: key, Update: true, Title: fmt.Sprintf("%s %s %.2f%% today", displayName(q), dir, math.Abs(pct)), Body: latest}
-		// Only under the first level is it over: one that passed 6% and
-		// slipped to 5% is still a move worth seeing.
-		under := along < m.movePct
+		// Only well under the first level is it over: one that passed 6%
+		// and slipped to 5% is still a move worth seeing, and one hovering
+		// around 3% shouldn't keep dropping out and coming back.
+		under := along < m.movePct*endsUnder
 		switch {
 		case under && n.Ended:
 			continue // gone already

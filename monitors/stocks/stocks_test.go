@@ -247,6 +247,38 @@ func TestHigherMovesReplaceLower(t *testing.T) {
 	assert.Equal(t, inSession, res.Events[0].Until)
 }
 
+func TestMovesHoveringAtTheLevelStay(t *testing.T) {
+	path := openQuotes(t)
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	srv := monitortest.Serve(t, path)
+	m := newMonitor(t, srv.URL, map[string]any{"movePct": 2, "holdings": []string{"tsla"}})
+	env := monitortest.Env(inSession)
+	res, err := m.Poll(context.Background(), env)
+	require.NoError(t, err)
+	require.Equal(t, []string{"move:TSLA:2026-10-09:up2"}, monitortest.Keys(res.Events))
+
+	at := func(pct string) []monitor.Event {
+		srv.Reply(http.StatusOK, []byte(strings.Replace(string(b), `"+2.05%"`, pct, 1)))
+		res, err := m.Poll(context.Background(), env)
+		require.NoError(t, err)
+		return res.Events
+	}
+	// Just under 2%: still shown, not ended, so its return can't look new.
+	evs := at(`"+1.90%"`)
+	require.Len(t, evs, 1)
+	assert.True(t, evs[0].Update)
+	assert.True(t, evs[0].Until.IsZero(), "still shown")
+	// Back past it: the repeat (dropped by the engine) and an update, no revival.
+	evs = at(`"+2.05%"`)
+	require.Len(t, evs, 2)
+	assert.True(t, evs[1].Until.IsZero())
+	// Under two thirds of the level (1.33%), it ends.
+	evs = at(`"+1.20%"`)
+	require.Len(t, evs, 1)
+	assert.Equal(t, inSession, evs[0].Until)
+}
+
 func TestTargetsNotifyOncePerCrossing(t *testing.T) {
 	srv := monitortest.Serve(t, "testdata/quotes.json")
 	m := newMonitor(t, srv.URL, map[string]any{
