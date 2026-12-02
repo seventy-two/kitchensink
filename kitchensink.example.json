@@ -182,8 +182,16 @@
     {
       "type": "autotrader",
       "title": "AutoTrader",
-      "interval": "2h",
-      "config": { "searchURL": "${AUTOTRADER_SEARCH_URL}", "dealersOnly": true }
+      "interval": "1h",
+      "config": {
+        "searches": [
+          "https://www.autotrader.co.uk/car-search?transmission=Automatic&maxPrice=14000&year-from=2022&maximum-mileage=50000&keywords=auto+hold",
+          "https://www.autotrader.co.uk/car-search?transmission=Automatic&maxPrice=14000&year-from=2022&make=Mazda&model=Mazda3"
+        ],
+        "postcode": "${AUTOTRADER_POSTCODE}",
+        "subtitle": "Auto hold · Automatic · up to £14,000 · 2022 on",
+        "dealersOnly": true
+      }
     }
   ]
 }

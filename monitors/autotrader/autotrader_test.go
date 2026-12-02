@@ -3,7 +3,9 @@ package autotrader
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -33,8 +35,14 @@ func TestParseSearch(t *testing.T) {
 		{Filter: "min_year_manufactured", Selected: []string{"2021"}},
 	}, s.filters)
 
-	_, err = parseSearch("https://www.autotrader.co.uk/car-search?postcode=SW1A")
-	assert.Error(t, err, "a search needs a make")
+	s, err = parseSearch("https://www.autotrader.co.uk/car-search?keywords=auto+hold&maximum-mileage=50000&year-from=2022")
+	require.NoError(t, err, "no make searches every make")
+	assert.Equal(t, []filter{
+		{Filter: "price_search_type", Selected: []string{"total"}},
+		{Filter: "keywords", Selected: []string{"auto hold"}},
+		{Filter: "max_mileage", Selected: []string{"50000"}},
+		{Filter: "min_year_manufactured", Selected: []string{"2022"}},
+	}, s.filters)
 }
 
 func listingJSON(id, typ string) string {
@@ -71,7 +79,7 @@ func TestFirstPollIsQuiet(t *testing.T) {
 	e := res.Events[0]
 	assert.False(t, e.Quiet)
 	assert.Equal(t, "advert:2", e.Key)
-	assert.Equal(t, "New Mazda3 · £13,900", e.Title)
+	assert.Equal(t, "New Mazda Mazda3 · £13,900", e.Title)
 	assert.Equal(t, "36,500 miles · 2022 (22 reg) · Aldershot (82 miles) · Private · Cat N write-off", e.Body)
 	assert.Equal(t, "https://www.autotrader.co.uk/car-details/2", e.URL)
 	assert.Equal(t, "https://m.atcdn.co.uk/a/media/w800h600/abc.jpg", e.Image)
@@ -114,7 +122,7 @@ func TestPollErrors(t *testing.T) {
 			env := monitortest.Env(now)
 			_, err := newMonitor(t, srv.URL).Poll(context.Background(), env)
 			assert.Error(t, err)
-			var baselined bool
+			var baselined string
 			ok, _ := env.State.Get(baselineKey, &baselined)
 			assert.False(t, ok, "a failed check doesn't count as the baseline")
 		})
@@ -163,6 +171,7 @@ func TestDescribe(t *testing.T) {
 		testSearchURL: "Mazda3 · Automatic · up to £14,000 · 2021 on",
 		"https://www.autotrader.co.uk/car-search?make=Ford&model=Focus&price-from=5000&price-to=12500&year-from=2018&year-to=2020": "Ford Focus · £5,000–£12,500 · 2018–2020",
 		"https://www.autotrader.co.uk/car-search?make=Honda&postcode=SW1A%201AA":                                                   "Honda",
+		"https://www.autotrader.co.uk/car-search?keywords=auto+hold&maximum-mileage=50000&year-from=2022&postcode=SW1A%201AA":      `2022 on · up to 50,000 miles · "auto hold"`,
 	} {
 		s, err := parseSearch(raw)
 		require.NoError(t, err)
@@ -197,8 +206,9 @@ func TestAdvertsBeforeSightingsCountAsOld(t *testing.T) {
 	srv := monitortest.Serve(t, "/dev/null")
 	srv.Reply(http.StatusOK, results(listingJSON("1", "NATURAL_LISTING")))
 	env := monitortest.Env(now)
-	require.NoError(t, env.State.Set(baselineKey, true))
-	res, err := newMonitor(t, srv.URL).Poll(context.Background(), env)
+	m := newMonitor(t, srv.URL)
+	require.NoError(t, env.State.Set(baselineKey, m.signature()))
+	res, err := m.Poll(context.Background(), env)
 	require.NoError(t, err)
 	assert.True(t, res.Background, "already there before sightings were kept")
 }
@@ -216,4 +226,83 @@ func TestDealersOnly(t *testing.T) {
 	assert.Equal(t, []string{"advert:2"}, monitortest.Keys(res.Events), "the private seller's advert is left out")
 	assert.Equal(t, "1 listed", res.Blocks[0].Title)
 	assert.Equal(t, "Mazda3 · Automatic · up to £14,000 · 2021 on · dealers", res.Subtitle)
+
+	var body []map[string]any
+	require.NoError(t, json.Unmarshal(srv.Requests()[0].Body, &body))
+	assert.Contains(t, body[0]["variables"].(map[string]any)["filters"],
+		map[string]any{"filter": "seller_type", "selected": []any{"trade"}}, "AutoTrader is asked for dealers too")
+}
+
+// TestSearchesMerged checks that several searches' adverts are listed
+// together, each once, newest first.
+func TestSearchesMerged(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if strings.Contains(string(b), `"Mazda3"`) {
+			w.Write(results(listingJSON("202612020000005", "NATURAL_LISTING"), listingJSON("202612010000009", "NATURAL_LISTING")))
+			return
+		}
+		w.Write(results(listingJSON("202612020000007", "NATURAL_LISTING"), listingJSON("202612020000005", "NATURAL_LISTING")))
+	}))
+	t.Cleanup(srv.Close)
+	raw, _ := json.Marshal(map[string]any{
+		"searches": []string{
+			"https://www.autotrader.co.uk/car-search?keywords=auto+hold&maximum-mileage=50000&year-from=2022",
+			"https://www.autotrader.co.uk/car-search?make=Mazda&model=Mazda3&year-from=2022",
+		},
+		"postcode":   "SW1A 1AA",
+		"gatewayURL": srv.URL,
+	})
+	m, err := New(raw)
+	require.NoError(t, err)
+
+	res, err := m.Poll(context.Background(), monitortest.Env(now))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"advert:202612020000007", "advert:202612020000005", "advert:202612010000009"}, monitortest.Keys(res.Events))
+	assert.Equal(t, "3 listed", res.Blocks[0].Title)
+	assert.Equal(t, `2022 on · up to 50,000 miles · "auto hold" | Mazda3 · 2022 on`, res.Subtitle)
+	require.Len(t, bodies, 2)
+	for _, b := range bodies {
+		assert.Contains(t, b, `{"filter":"postcode","selected":["SW1A 1AA"]}`, "the postcode goes in every search")
+	}
+
+	raw, _ = json.Marshal(map[string]any{"searches": []string{"https://www.autotrader.co.uk/car-search?make=Mazda"}, "subtitle": "Auto hold", "dealersOnly": true})
+	m, err = New(raw)
+	require.NoError(t, err)
+	assert.Equal(t, "Auto hold · dealers", m.subtitle())
+
+	_, err = New([]byte(`{}`))
+	assert.Error(t, err, "a search is needed")
+}
+
+func TestNewer(t *testing.T) {
+	assert.True(t, newer("202612020000007", "202612020000005"))
+	assert.True(t, newer("2026120200000010", "202612020000009"), "a longer ID is newer")
+	assert.False(t, newer("202612010000009", "202612020000005"))
+}
+
+func TestChangedSearchesStartQuiet(t *testing.T) {
+	srv := monitortest.Serve(t, "/dev/null")
+	srv.Reply(http.StatusOK, results(listingJSON("1", "NATURAL_LISTING")))
+	env := monitortest.Env(now)
+	res, err := newMonitor(t, srv.URL).Poll(context.Background(), env)
+	require.NoError(t, err)
+	assert.True(t, res.Events[0].Quiet)
+
+	srv.Reply(http.StatusOK, results(listingJSON("2", "NATURAL_LISTING"), listingJSON("1", "NATURAL_LISTING")))
+	raw, _ := json.Marshal(map[string]any{"searches": []string{"https://www.autotrader.co.uk/car-search?keywords=auto+hold"}, "gatewayURL": srv.URL})
+	m, err := New(raw)
+	require.NoError(t, err)
+	res, err = m.Poll(context.Background(), env)
+	require.NoError(t, err)
+	require.Len(t, res.Events, 2)
+	assert.True(t, res.Events[0].Quiet, "a new search's first adverts aren't news")
+	assert.True(t, res.Background, "nor do they count as recent")
+
+	srv.Reply(http.StatusOK, results(listingJSON("3", "NATURAL_LISTING")))
+	res, err = m.Poll(context.Background(), env)
+	require.NoError(t, err)
+	assert.False(t, res.Events[0].Quiet, "after that, new adverts notify")
 }

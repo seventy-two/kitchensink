@@ -11,16 +11,20 @@ import (
 
 // filterNames maps search page URL parameters to the API's filter names.
 var filterNames = map[string]string{
-	"make":         "make",
-	"model":        "model",
-	"postcode":     "postcode",
-	"transmission": "transmission",
-	"minPrice":     "min_price",
-	"price-from":   "min_price",
-	"maxPrice":     "max_price",
-	"price-to":     "max_price",
-	"year-from":    "min_year_manufactured",
-	"year-to":      "max_year_manufactured",
+	"make":            "make",
+	"model":           "model",
+	"postcode":        "postcode",
+	"transmission":    "transmission",
+	"minPrice":        "min_price",
+	"price-from":      "min_price",
+	"maxPrice":        "max_price",
+	"price-to":        "max_price",
+	"year-from":       "min_year_manufactured",
+	"year-to":         "max_year_manufactured",
+	"keywords":        "keywords",
+	"maximum-mileage": "max_mileage",
+	"maxMileage":      "max_mileage",
+	"seller-type":     "seller_type",
 }
 
 // ignoredParams are search page URL parameters that aren't filters.
@@ -44,7 +48,8 @@ type search struct {
 	query   url.Values
 }
 
-// parseSearch turns an AutoTrader search page URL into API filters.
+// parseSearch turns an AutoTrader search page URL into API filters. With
+// no make it searches every make.
 func parseSearch(raw string) (*search, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -79,14 +84,12 @@ func parseSearch(raw string) (*search, error) {
 		}
 		s.filters = append(s.filters, filter{Filter: name, Selected: q[p]})
 	}
-	if s.make == "" {
-		return nil, fmt.Errorf("search URL has no make")
-	}
 	return s, nil
 }
 
 // describe sums up the search's filters, e.g. "Mazda3 · Automatic · up to
-// £14,000 · 2021 on". The postcode is left out.
+// £14,000 · 2021 on · up to 50,000 miles · "auto hold"". The postcode is
+// left out, and with no make the car's left out too.
 func (s *search) describe() string {
 	get := func(keys ...string) string {
 		for _, k := range keys {
@@ -96,9 +99,12 @@ func (s *search) describe() string {
 		}
 		return ""
 	}
-	parts := []string{s.name()}
-	if s.model != "" && !strings.Contains(strings.ToLower(s.model), strings.ToLower(s.make)) {
-		parts[0] = s.make + " " + s.model
+	var parts []string
+	if n := s.name(); n != "" {
+		if s.model != "" && !strings.Contains(strings.ToLower(s.model), strings.ToLower(s.make)) {
+			n = s.make + " " + s.model
+		}
+		parts = append(parts, n)
 	}
 	if t := get("transmission"); t != "" {
 		parts = append(parts, t)
@@ -108,6 +114,12 @@ func (s *search) describe() string {
 	}
 	if r := span(get("year-from"), get("year-to")); r != "" {
 		parts = append(parts, r)
+	}
+	if m := thousands(get("maximum-mileage", "maxMileage")); m != "" {
+		parts = append(parts, "up to "+m+" miles")
+	}
+	if k := get("keywords"); k != "" {
+		parts = append(parts, `"`+k+`"`)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -128,6 +140,14 @@ func span(from, to string) string {
 
 // pounds writes a whole-pound price with thousands separators.
 func pounds(s string) string {
+	if t := thousands(s); t != "" {
+		return "£" + t
+	}
+	return ""
+}
+
+// thousands writes a positive whole number with thousands separators.
+func thousands(s string) string {
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 {
 		return ""
@@ -140,7 +160,7 @@ func pounds(s string) string {
 		}
 		b.WriteRune(d)
 	}
-	return "£" + b.String()
+	return b.String()
 }
 
 // name describes what's being searched for, e.g. "Mazda3".

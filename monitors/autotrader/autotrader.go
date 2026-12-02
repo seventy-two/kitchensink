@@ -1,5 +1,7 @@
-// Package autotrader watches an AutoTrader UK search and notifies newly
-// listed cars.
+// Package autotrader watches AutoTrader UK searches and notifies newly
+// listed cars. Several searches are merged, so a want that one search can't
+// say (any car with auto hold, plus every Mazda3 whatever its mileage) is a
+// list of searches.
 package autotrader
 
 import (
@@ -9,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,9 +27,11 @@ const (
 	gatewayURL = "https://www.autotrader.co.uk/at-gateway?opname=SearchResultsListingsGridQuery"
 	siteURL    = "https://www.autotrader.co.uk"
 	userAgent  = "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0"
-	// baselineKey records that the first check has run. Adverts found by
-	// the first check are logged quietly, since they aren't new.
-	baselineKey = "baselined"
+	// baselineKey records which searches the first check ran (see
+	// signature). Adverts found by the first check of a set of searches
+	// are logged quietly, since they aren't new; changing the searches
+	// starts again. It replaced "baselined", which held true.
+	baselineKey = "baselinedFor"
 	// seenKey records when each advert was first and last in the results.
 	seenKey = "seen"
 )
@@ -59,6 +64,14 @@ type Config struct {
 	// SearchURL is a search results page URL copied from the site, e.g.
 	// https://www.autotrader.co.uk/car-search?make=Mazda&model=Mazda3&postcode=...
 	SearchURL string `json:"searchURL"`
+	// Searches are more search page URLs; adverts from all of them are
+	// listed together.
+	Searches []string `json:"searches"`
+	// Postcode, if set, is added to every search that has none (it gives
+	// each advert's distance).
+	Postcode string `json:"postcode"`
+	// Subtitle, if set, replaces the panel's description of the searches.
+	Subtitle string `json:"subtitle"`
 	// GatewayURL replaces AutoTrader's API endpoint, for tests.
 	GatewayURL string `json:"gatewayURL"`
 	// DealersOnly leaves out private sellers' adverts.
@@ -67,9 +80,10 @@ type Config struct {
 
 // Monitor is the AutoTrader monitor.
 type Monitor struct {
-	search      *search
+	searches    []*search
 	gateway     string
 	dealersOnly bool
+	subtitleSet string
 }
 
 // New builds the monitor from its JSON config.
@@ -78,14 +92,29 @@ func New(raw json.RawMessage) (*Monitor, error) {
 	if err := monitor.Decode(raw, &c); err != nil {
 		return nil, err
 	}
-	if c.SearchURL == "" {
-		return nil, fmt.Errorf("autotrader needs a searchURL")
+	urls := c.Searches
+	if c.SearchURL != "" {
+		urls = append([]string{c.SearchURL}, urls...)
 	}
-	s, err := parseSearch(c.SearchURL)
-	if err != nil {
-		return nil, err
+	if len(urls) == 0 {
+		return nil, fmt.Errorf("autotrader needs a searchURL or searches")
 	}
-	m := &Monitor{search: s, gateway: c.GatewayURL, dealersOnly: c.DealersOnly}
+	m := &Monitor{gateway: c.GatewayURL, dealersOnly: c.DealersOnly, subtitleSet: c.Subtitle}
+	for _, u := range urls {
+		s, err := parseSearch(u)
+		if err != nil {
+			return nil, err
+		}
+		if c.Postcode != "" && s.query.Get("postcode") == "" {
+			s.query.Set("postcode", c.Postcode)
+			s.filters = append(s.filters, filter{Filter: "postcode", Selected: []string{c.Postcode}})
+		}
+		// Asked of AutoTrader too, so a page of results is all dealers.
+		if c.DealersOnly && s.query.Get("seller-type") == "" {
+			s.filters = append(s.filters, filter{Filter: "seller_type", Selected: []string{"trade"}})
+		}
+		m.searches = append(m.searches, s)
+	}
 	if m.gateway == "" {
 		m.gateway = gatewayURL
 	}
@@ -93,7 +122,7 @@ func New(raw json.RawMessage) (*Monitor, error) {
 }
 
 func (m *Monitor) Poll(ctx context.Context, env monitor.Env) (monitor.Result, error) {
-	listings, err := m.fetch(ctx, env.HTTP)
+	listings, err := m.fetchAll(ctx, env.HTTP)
 	if err != nil {
 		// If AutoTrader starts blocking us, the next poll just tries again.
 		return monitor.Result{}, err
@@ -101,10 +130,11 @@ func (m *Monitor) Poll(ctx context.Context, env monitor.Env) (monitor.Result, er
 	if m.dealersOnly {
 		listings = dealers(listings)
 	}
-	var baselined bool
-	if _, err := env.State.Get(baselineKey, &baselined); err != nil {
+	var baselinedFor string
+	if _, err := env.State.Get(baselineKey, &baselinedFor); err != nil {
 		return monitor.Result{}, err
 	}
+	baselined := baselinedFor == m.signature()
 
 	// When each advert first turned up. Without a record yet (the first
 	// check, or the first since this was added), the adverts there are
@@ -142,7 +172,7 @@ func (m *Monitor) Poll(ctx context.Context, env monitor.Env) (monitor.Result, er
 	for _, l := range listings {
 		res.Events = append(res.Events, monitor.Event{
 			Key:      "advert:" + l.AdvertID,
-			Title:    strings.TrimSpace(fmt.Sprintf("New %s · %s", m.search.name(), l.Price)),
+			Title:    strings.TrimSpace(fmt.Sprintf("New %s · %s", l.Title, l.Price)),
 			Body:     l.summary(),
 			URL:      l.url(),
 			Image:    l.image(),
@@ -151,8 +181,8 @@ func (m *Monitor) Poll(ctx context.Context, env monitor.Env) (monitor.Result, er
 		})
 	}
 	if !baselined {
-		env.Log.Info("watching search", "name", m.search.name(), "listed", len(listings))
-		if err := env.State.Set(baselineKey, true); err != nil {
+		env.Log.Info("watching searches", "searches", len(m.searches), "listed", len(listings))
+		if err := env.State.Set(baselineKey, m.signature()); err != nil {
 			return monitor.Result{}, err
 		}
 	}
@@ -186,16 +216,61 @@ type graphQLResponse struct {
 	} `json:"errors"`
 }
 
-// fetch returns the first page of the search's results, newest first. Only
+// fetchAll returns the first page of each search's results together, each
+// advert once, newest first. Advert IDs start with the date and grow with
+// time, so a longer or larger ID is newer.
+func (m *Monitor) fetchAll(ctx context.Context, client *http.Client) ([]listing, error) {
+	var all []listing
+	got := map[string]bool{}
+	for _, s := range m.searches {
+		listings, err := m.fetch(ctx, client, s)
+		if err != nil {
+			if len(m.searches) > 1 {
+				err = fmt.Errorf("%s: %w", s.describe(), err)
+			}
+			return nil, err
+		}
+		for _, l := range listings {
+			if !got[l.AdvertID] {
+				got[l.AdvertID] = true
+				all = append(all, l)
+			}
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return newer(all[i].AdvertID, all[j].AdvertID) })
+	return all, nil
+}
+
+// signature names the set of searches: their API filters, in order.
+func (m *Monitor) signature() string {
+	var b strings.Builder
+	for _, s := range m.searches {
+		f, _ := json.Marshal(s.filters)
+		b.WriteString(s.channel)
+		b.Write(f)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// newer reports whether advert ID a is newer than b.
+func newer(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) > len(b)
+	}
+	return a > b
+}
+
+// fetch returns the first page of a search's results, newest first. Only
 // genuine results count: promoted adverts and suggestions don't necessarily
 // match the search.
-func (m *Monitor) fetch(ctx context.Context, client *http.Client) ([]listing, error) {
+func (m *Monitor) fetch(ctx context.Context, client *http.Client, s *search) ([]listing, error) {
 	body, err := json.Marshal([]map[string]any{{
 		"operationName": "SearchResultsListingsGridQuery",
 		"query":         listingsQuery,
 		"variables": map[string]any{
-			"filters":      m.search.filters,
-			"channel":      m.search.channel,
+			"filters":      s.filters,
+			"channel":      s.channel,
 			"page":         1,
 			"sortBy":       "most_recent",
 			"listingType":  nil,
@@ -246,12 +321,21 @@ func (m *Monitor) fetch(ctx context.Context, client *http.Client) ([]listing, er
 	return listings, nil
 }
 
-// subtitle describes the search, and says when private sellers are left out.
+// subtitle describes the searches, and says when private sellers are left
+// out.
 func (m *Monitor) subtitle() string {
-	if m.dealersOnly {
-		return m.search.describe() + " · dealers"
+	d := m.subtitleSet
+	if d == "" {
+		var parts []string
+		for _, s := range m.searches {
+			parts = append(parts, s.describe())
+		}
+		d = strings.Join(parts, " | ")
 	}
-	return m.search.describe()
+	if m.dealersOnly {
+		return d + " · dealers"
+	}
+	return d
 }
 
 // dealers keeps only trade sellers' adverts.
