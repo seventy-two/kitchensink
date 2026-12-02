@@ -19,7 +19,7 @@ func init() {
 	monitor.Register("nfl", func(c json.RawMessage) (monitor.Monitor, error) { return New(c) })
 }
 
-const defaultScoreboardURL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+const defaultScoreboardURL = "https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 
 // Config is the monitor's config.
 type Config struct {

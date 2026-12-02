@@ -80,7 +80,7 @@ func New(raw json.RawMessage) (*Monitor, error) {
 		LiveInterval: monitor.Duration(30 * time.Second),
 		SleeperURL:   "https://api.sleeper.app/v1",
 		ESPNURL:      "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl",
-		SiteURL:      "https://site.api.espn.com/apis/site/v2/sports/football/nfl",
+		SiteURL:      "https://site.web.api.espn.com/apis/site/v2/sports/football/nfl",
 		CoreURL:      "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl",
 	}
 	if err := monitor.Decode(raw, &c); err != nil {
