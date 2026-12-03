@@ -35,10 +35,11 @@ func TestParseSearch(t *testing.T) {
 		{Filter: "min_year_manufactured", Selected: []string{"2021"}},
 	}, s.filters)
 
-	s, err = parseSearch("https://www.autotrader.co.uk/car-search?keywords=auto+hold&maximum-mileage=50000&year-from=2022")
+	s, err = parseSearch("https://www.autotrader.co.uk/car-search?keywords=auto+hold&maximum-mileage=50000&year-from=2022&body-type=Hatchback&body-type=Estate")
 	require.NoError(t, err, "no make searches every make")
 	assert.Equal(t, []filter{
 		{Filter: "price_search_type", Selected: []string{"total"}},
+		{Filter: "body_type", Selected: []string{"Hatchback", "Estate"}},
 		{Filter: "keywords", Selected: []string{"auto hold"}},
 		{Filter: "max_mileage", Selected: []string{"50000"}},
 		{Filter: "min_year_manufactured", Selected: []string{"2022"}},

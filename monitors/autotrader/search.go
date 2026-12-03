@@ -25,6 +25,7 @@ var filterNames = map[string]string{
 	"maximum-mileage": "max_mileage",
 	"maxMileage":      "max_mileage",
 	"seller-type":     "seller_type",
+	"body-type":       "body_type",
 }
 
 // ignoredParams are search page URL parameters that aren't filters.
