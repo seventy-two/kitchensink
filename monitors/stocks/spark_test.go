@@ -295,3 +295,20 @@ func TestChartViews(t *testing.T) {
 	assert.Equal(t, 2, srv.count(chartWeek))
 	assert.Equal(t, 1, srv.count("1M"))
 }
+
+func TestFillExtFromBars(t *testing.T) {
+	// AMD on 6 Dec 2026 once its Saturday print was dropped.
+	q := quote{Symbol: "AMD", Last: "451.14", MarketStatus: "POST_MKT", Extended: &extQuote{LastTime: "2026-12-05"}}
+	fillExtFromBars(&q, cachedSpark{Kind: kindPost, Ext: []float64{450.9, 443, 441.1}})
+	assert.Equal(t, "441.10", q.Extended.Last)
+	assert.Equal(t, "-10.04", q.Extended.Change)
+	assert.Equal(t, "-2.23%", q.Extended.ChangePct)
+
+	// A real extended quote, or a pre-market line, is left alone.
+	q = quote{Last: "451.14", MarketStatus: "POST_MKT", Extended: &extQuote{Last: "440", ChangePct: "-2.47%"}}
+	fillExtFromBars(&q, cachedSpark{Kind: kindPost, Ext: []float64{441.1}})
+	assert.Equal(t, "-2.47%", q.Extended.ChangePct)
+	q = quote{Last: "451.14", MarketStatus: "PRE_MKT", Extended: &extQuote{}}
+	fillExtFromBars(&q, cachedSpark{Kind: kindPre, Ext: []float64{441.1}})
+	assert.Empty(t, q.Extended.ChangePct)
+}

@@ -101,7 +101,8 @@ func (m *Monitor) sparks(ctx context.Context, env monitor.Env, quotes []quote) m
 	now := env.Now()
 	out := map[string]chipSpark{}
 	changed := false
-	for _, q := range quotes {
+	for i := range quotes {
+		q := quotes[i]
 		c, ok := cache[q.Symbol]
 		// A new session (the open, the close) fetches at once; moves
 		// within one wait sparkEvery.
@@ -122,6 +123,8 @@ func (m *Monitor) sparks(ctx context.Context, env monitor.Env, quotes []quote) m
 			}
 		}
 		if ok {
+			fillExtFromBars(&quotes[i], c)
+			q = quotes[i]
 			if s := c.spark(q); s != nil {
 				out[q.Symbol] = chipSpark{s, c.Kind}
 			}
@@ -304,6 +307,25 @@ func (c cachedSpark) spark(q quote) *monitor.Spark {
 		s.ExtTone = toneOf(q.Extended.ChangePct)
 	}
 	return s
+}
+
+// fillExtFromBars gives a quote whose extended trading was blanked (see
+// dropWeekendExt) the after-hours move its chart still has: the last
+// after-hours bar against the close. On 6 Dec 2026 CNBC's only extended
+// quote for AMD was a Saturday print, which hid Friday's real after-hours.
+func fillExtFromBars(q *quote, c cachedSpark) {
+	if q.Extended == nil || q.Extended.Last != "" || c.Kind != kindPost || len(c.Ext) == 0 || q.MarketStatus == "REG_MKT" {
+		return
+	}
+	close, ok := parseNumber(q.Last)
+	if !ok || close <= 0 {
+		return
+	}
+	last := c.Ext[len(c.Ext)-1]
+	q.Extended.Type = "POST_MKT"
+	q.Extended.Last = strconv.FormatFloat(last, 'f', 2, 64)
+	q.Extended.Change = fmt.Sprintf("%+.2f", last-close)
+	q.Extended.ChangePct = fmt.Sprintf("%+.2f%%", (last/close-1)*100)
 }
 
 // chipSpark is a chip's spark and which extended session its Ext is.
