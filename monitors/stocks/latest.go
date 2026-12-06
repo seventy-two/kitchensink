@@ -59,5 +59,8 @@ func newest(env monitor.Env, quotes []quote) []quote {
 	if err := env.State.Set(latestKey, seen); err != nil {
 		env.Log.Warn("saving latest quotes", "err", err)
 	}
+	for i := range out {
+		dropWeekendExt(&out[i]) // stored quotes may predate it
+	}
 	return out
 }

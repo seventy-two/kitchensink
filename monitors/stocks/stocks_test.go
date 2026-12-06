@@ -553,3 +553,21 @@ func TestFixPence(t *testing.T) {
 	fixPence(&q)
 	assert.Equal(t, "-0.20", q.Change)
 }
+
+func TestDropWeekendExt(t *testing.T) {
+	// AMD as CNBC sent it on Sunday 6 Dec 2026: a Saturday "pre-market"
+	// print, its change taken from Thursday's close.
+	q := quote{Symbol: "AMD", Last: "451.14", MarketStatus: "POST_MKT"}
+	q.Extended = &extQuote{Type: "PRE_MKT", Last: "386.61", LastTime: "2026-12-05", Change: "-103.82", ChangePct: "-21.17%"}
+	dropWeekendExt(&q)
+	assert.NotNil(t, q.Extended, "still a symbol with extended trading")
+	assert.Empty(t, q.Extended.ChangePct)
+	assert.Empty(t, q.Extended.Last)
+	_, _, ok := extMove(q, chipSpark{spark: &monitor.Spark{Ext: []float64{441, 441}}})
+	assert.False(t, ok, "no AH tag")
+
+	// Friday's after-hours stays.
+	q.Extended.Last, q.Extended.LastTime, q.Extended.ChangePct = "441.10", "2026-12-04", "-2.23%"
+	dropWeekendExt(&q)
+	assert.Equal(t, "-2.23%", q.Extended.ChangePct)
+}

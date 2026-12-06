@@ -105,22 +105,26 @@ func New(raw json.RawMessage) (*Monitor, error) {
 
 // quote is the part of a CNBC quote the monitor uses.
 type quote struct {
-	Symbol       string `json:"symbol"`
-	Code         int    `json:"code"`
-	Name         string `json:"name"`
-	Last         string `json:"last"`
-	LastTime     string `json:"last_time"`
-	Change       string `json:"change"`
-	ChangePct    string `json:"change_pct"`
-	CurrencyCode string `json:"currencyCode"`
-	PrevClose    string `json:"previous_day_closing"`
-	MarketStatus string `json:"curmktstatus"`
-	Extended     *struct {
-		Type      string `json:"type"`
-		Last      string `json:"last"`
-		Change    string `json:"change"`
-		ChangePct string `json:"change_pct"`
-	} `json:"ExtendedMktQuote"`
+	Symbol       string    `json:"symbol"`
+	Code         int       `json:"code"`
+	Name         string    `json:"name"`
+	Last         string    `json:"last"`
+	LastTime     string    `json:"last_time"`
+	Change       string    `json:"change"`
+	ChangePct    string    `json:"change_pct"`
+	CurrencyCode string    `json:"currencyCode"`
+	PrevClose    string    `json:"previous_day_closing"`
+	MarketStatus string    `json:"curmktstatus"`
+	Extended     *extQuote `json:"ExtendedMktQuote"`
+}
+
+// extQuote is a quote's pre-market or after-hours trading.
+type extQuote struct {
+	Type      string `json:"type"`
+	Last      string `json:"last"`
+	LastTime  string `json:"last_time"`
+	Change    string `json:"change"`
+	ChangePct string `json:"change_pct"`
 }
 
 type quoteResponse struct {
@@ -160,6 +164,7 @@ func (m *Monitor) fetch(ctx context.Context, client *http.Client) ([]quote, erro
 	for _, q := range qr.FormattedQuoteResult.FormattedQuote {
 		if q.Code == 0 && q.Name != "" {
 			fixPence(&q)
+			dropWeekendExt(&q)
 			out = append(out, q)
 		}
 	}
@@ -596,6 +601,29 @@ func fixPence(q *quote) {
 	if q.Extended != nil {
 		q.Extended.Last, q.Extended.Change = scale(q.Extended.Last), scale(q.Extended.Change)
 	}
+}
+
+// dropWeekendExt blanks an extended quote dated on a Saturday or Sunday,
+// when nothing trades. On 5 Dec 2026 (a Saturday) CNBC sent AMD a single
+// "pre-market" print of 386.61, 14% under Friday's after-hours, with its
+// change worked out from Thursday's close: -21%. The struct is kept so
+// the symbol still counts as having extended trading.
+func dropWeekendExt(q *quote) {
+	if q.Extended == nil {
+		return
+	}
+	d, err := time.Parse(quoteDay, q.Extended.LastTime)
+	if err != nil || !weekend(d) {
+		return
+	}
+	q.Extended.Last, q.Extended.Change, q.Extended.ChangePct = "", "", ""
+}
+
+// quoteDay is the layout of an extended quote's last_time.
+const quoteDay = "2006-01-02"
+
+func weekend(d time.Time) bool {
+	return d.Weekday() == time.Saturday || d.Weekday() == time.Sunday
 }
 
 func parseNumber(s string) (float64, bool) {

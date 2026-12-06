@@ -127,12 +127,7 @@ func (s *chartServer) count(r string) int {
 
 func usQuote(status, last, extLast, extPct string) quote {
 	q := quote{Symbol: "NVDA", Name: "NVIDIA", Last: last, ChangePct: "-1.10%", PrevClose: "98.00", MarketStatus: status}
-	q.Extended = &struct {
-		Type      string `json:"type"`
-		Last      string `json:"last"`
-		Change    string `json:"change"`
-		ChangePct string `json:"change_pct"`
-	}{Type: status, Last: extLast, ChangePct: extPct}
+	q.Extended = &extQuote{Type: status, Last: extLast, ChangePct: extPct}
 	return q
 }
 

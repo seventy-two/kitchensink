@@ -374,6 +374,10 @@ func (m *Monitor) fetchBars(ctx context.Context, client *http.Client, symbol, ti
 		if err1 != nil || err2 != nil {
 			continue
 		}
+		// Nothing trades at weekends; CNBC's odd Saturday print is noise.
+		if d, err := time.Parse("20060102", b.TradeTime[:8]); err == nil && weekend(d) {
+			continue
+		}
 		out = append(out, bar{day: b.TradeTime[:8], min: hh*60 + mm, price: p})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
