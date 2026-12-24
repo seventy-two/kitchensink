@@ -27,6 +27,7 @@ import (
 	// kind available to the config file.
 	_ "github.com/seventy-two/kitchensink/monitors/aimodels"
 	_ "github.com/seventy-two/kitchensink/monitors/autotrader"
+	_ "github.com/seventy-two/kitchensink/monitors/away"
 	_ "github.com/seventy-two/kitchensink/monitors/battery"
 	_ "github.com/seventy-two/kitchensink/monitors/calendar"
 	_ "github.com/seventy-two/kitchensink/monitors/chores"

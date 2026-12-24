@@ -46,6 +46,7 @@ notification for each event.
 | `osrs` | [Wise Old Man](https://wiseoldman.net): an Old School RuneScape `player`'s gains since midnight towards pets only: boss kills, Guardians of the Rift, Soul Wars zeal, master clues, and XP in the skills with a pet (not combat; Farming instead counts the patches checked today, from the `farming` monitor), leaving out any whose pet is in `owned` (pet names) or that Dink has reported as a new pet. It asks WOM to update the player each poll and just after midnight, and compares with the last snapshot from before midnight. The table gives each gain's pet drop rate (from the wiki) and, for bosses that have ever given a drop worth `bigLoot` or a pet, the kills since the last one. Short, it's the table's top three rows (`summaryBlock`); the chips are for clients without that. With `hookSecret` set, the RuneLite plugin [Dink](https://github.com/pajlads/DinkPlugin) can make it live (below): kills count as they happen, and drops worth `bigLoot` or more (default 20m) and pets are listed and notify. Drops worth `historyLoot` (default 10m) and pets are also kept for good, and with `publish` set to a file path, every poll writes the player's counts and that drop history there as JSON for a public page to read (petsheet's progress charts), along with the combat achievement tasks Dink reports done (`cas`: each task's name, tier and points, and the latest points total), which petsheet counts before WikiSync catches up. Every collection log item Dink reports from a tracked boss (whatever it's worth, past cheap stacks under 50k; the list of items is TempleOSRS's, fetched daily) is kept too, and with `publishUniques` set to a file path it's written there (petsheet's est. profit); past ones can be added with an `importUniques` action (`[{time, source or metric, id, item, qty, price, kc}]`, e.g. from Loot Logger), which skips ones it already has | `hookSecret` (e.g. `"${OSRS_HOOK_SECRET}"`), `owned`, `historyLoot`, `publish`, `publishUniques` |
 | `farming` | RuneLite's Time Tracking plugin, uploaded by the Windows client (below): an Old School RuneScape account's farm runs that count towards the Tangleroot pet (quick patches, trees, fruit trees, hardwoods and the Farming Guild's specials, spirit trees left out), a table each: every patch RuneLite has seen, what's in it, the pet chance at the `player`'s Farming level (from Wise Old Man) and when it's ready, or what it needs. For fruit trees and hardwoods, where every crop gives the same chance, the table's title names the cheapest to plant at GE prices (the OSRS Wiki's), with the gardener's payment unless `protect` is false; trees are always maples, priced the same way. Each row of those tables has the payment and what it costs. The summary is a chip per run | when every patch of a kind (fruit trees, say) has finished growing |
 | `lights` | [Home Assistant](https://www.home-assistant.io)'s REST API: a checklist row per light (by its name in Home Assistant), switched from clients (below); the summary says how many are on, then a chip for each one that's on | nothing for light changes; one quiet event if Home Assistant can't be reached for `offlineAfter` (default 30 minutes) |
+| `away` | [Home Assistant](https://www.home-assistant.io)'s REST API and history, while switched on from its panel (below); a switch, then a table of what it watches | something watched coming on while nobody's home (motion, a light, the TV, music), high priority; Home Assistant or something watched being out of reach |
 | `geprices` | Old School RuneScape Grand Exchange prices from the [OSRS Wiki's real-time prices API](https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices): a chip per item, open and closed, with its latest price, the day's move and a chart of the day (15-minute averages of the API's 5-minute prices, fetched at most every 30 minutes per item). Items and alerts are changed in the panel's `settings` (below): a row per item with its price, its alert in a box (`150m`, `<150m` for a fall, `>2b` for a rise; `k`, `m`, `b`; with no `<` or `>` it's towards the target from today's price; empty for none) and a bin, then a box to add one by name (or a unique part of it, or its id), optionally followed by a target, e.g. `ascension crossbows 150m`. A change that can't be made (a name matching several items) is said at the top of the settings until the next. Prices are fetched at most once per `minFetch` (default 4m30s, so poll every 5m): one request per item for up to five, the whole list once for more, as the API's rules ask, with a User-Agent saying what's asking; the item list is fetched only to look up a name, once a day at most | the first trade at or past an item's target after it was set (a fall counts an instant-sell, a rise an instant-buy), at high priority; the alert then stays quiet until it's set again (enter it again, even unchanged) |
 | `ai` | which language model each monitor that uses one (`calendar`, `groceries`, `mail`, `ebay`, `reverb`) asks: Gemini or Claude, and the model at each, chosen from drop-downs (below); a `background` monitor, so clients show it with their settings | nothing |
 
@@ -544,6 +545,37 @@ one quiet one, updated with how long it lasted when it's back.
   "token": "${HOMEASSISTANT_TOKEN}",
   "lights": ["light.desk_lamp", "light.bedside"],
   "areas": ["Living room"]
+}
+```
+
+### Away
+
+The `away` monitor watches a home through Home Assistant while nobody's in.
+Switch it on from its panel when you leave (action `toggle` with ID `watch`,
+or `on` and `off` for scripts); it raises one event straight away, which
+shows that alerts arrive. From then, each thing in `watch` that comes on
+raises a high-priority event with its `name` and the time. Entities can
+share a name, to alert as one. A media player counts as on unless it's off,
+in standby, idle or paused.
+
+What comes on and goes off between polls, or during an outage, is found in
+Home Assistant's history. The same name stays silent for `again` (default
+10 minutes) after an alert. If Home Assistant, or something watched, is out
+of reach for `offlineAfter` (default 10 minutes), an event says so, as it
+can't see then.
+
+With `person` set, nothing alerts while they're home, and once they've been
+home for `homeAfter` (default 5 minutes) it switches itself off.
+
+```json
+"config": {
+  "url": "http://homeassistant.local:8123",
+  "token": "${HOMEASSISTANT_TOKEN}",
+  "person": "person.me",
+  "watch": [
+    { "entity": "binary_sensor.hallway_motion", "name": "Motion in the hallway" },
+    { "entity": "media_player.tv", "name": "TV on" }
+  ]
 }
 ```
 
