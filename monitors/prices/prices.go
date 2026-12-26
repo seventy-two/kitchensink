@@ -48,10 +48,13 @@ type Product struct {
 	// Min and Max, in pounds, drop listings that can't be the real thing.
 	Min float64 `json:"min"`
 	Max float64 `json:"max"`
-	// Target and UsedTarget, in pounds, notify when the cheapest new or
-	// used one is at or under them. Clients can change them.
-	Target     float64 `json:"target"`
-	UsedTarget float64 `json:"usedTarget"`
+	// Target, in pounds, notifies when the cheapest new one is at or under
+	// it. Clients can change it.
+	Target float64 `json:"target"`
+	// UsedUnder looks for used ones on eBay too, but shows and notifies
+	// only those at or under this share of the cheapest new one's price,
+	// e.g. 0.5 for half. 0 leaves used ones out.
+	UsedUnder float64 `json:"usedUnder"`
 	// Follow are parts of the URLs of particular listings to hear about
 	// whenever their price moves or they go out of or back into stock.
 	Follow  []string `json:"follow"`
@@ -154,8 +157,8 @@ const (
 	readsKey   = "reads"    // the last read of each source, by product/shop
 	historyKey = "history"  // each product's cheapest by day
 	seenKey    = "seen"     // each listing's price and the one before, by URL
-	targetsKey = "targets"  // targets set by clients, by product/new or /used
-	alertedKey = "alerted"  // the price last alerted, by the same
+	targetsKey = "targets"  // targets set by clients, by product/new
+	alertedKey = "alerted"  // the price last alerted, by product/new or /used
 	followKey  = "followed" // followed listings as last seen
 )
 
@@ -177,11 +180,10 @@ type read struct {
 	Offers []offer   `json:"offers"`
 }
 
-// day is the cheapest new and used price seen on a day, in pence.
+// day is the cheapest new price seen on a day, in pence.
 type day struct {
-	Day  string `json:"day"`
-	New  int    `json:"new,omitempty"`
-	Used int    `json:"used,omitempty"`
+	Day string `json:"day"`
+	New int    `json:"new,omitempty"`
 }
 
 type seen struct {
@@ -198,7 +200,7 @@ type followed struct {
 	InStock bool   `json:"inStock"`
 }
 
-// Act takes "target": ID is product/new or product/used, and Text a price
+// Act takes "target": ID is product/new, and Text a price
 // in pounds, or empty for no alert. Setting one, even unchanged, alerts
 // again if it's already met.
 func (m *Monitor) Act(_ context.Context, env monitor.Env, a monitor.Action) error {
@@ -206,7 +208,7 @@ func (m *Monitor) Act(_ context.Context, env monitor.Env, a monitor.Action) erro
 		return fmt.Errorf("%w: unknown action %q", monitor.ErrBadAction, a.Type)
 	}
 	id, kind, _ := strings.Cut(a.ID, "/")
-	if (kind != "new" && kind != "used") || !slices.ContainsFunc(m.cfg.Products, func(p Product) bool { return p.ID == id }) {
+	if kind != "new" || !slices.ContainsFunc(m.cfg.Products, func(p Product) bool { return p.ID == id }) {
 		return fmt.Errorf("%w: no product %q", monitor.ErrBadAction, a.ID)
 	}
 	// Clients send changes without waiting to hear back, so a bad price is
@@ -267,51 +269,52 @@ func (m *Monitor) Poll(ctx context.Context, env monitor.Env) (monitor.Result, er
 		}
 		res.Events = append(res.Events, m.follow(p, fresh, follows, now)...)
 
-		newest, used := cheapest(offers, false), cheapest(offers, true)
-		low := lowest(history[p.ID])
-		for _, c := range []struct {
-			kind string
-			o    *offer
-			def  float64
-		}{{"new", newest, p.Target}, {"used", used, p.UsedTarget}} {
-			id := p.ID + "/" + c.kind
-			target, set := targets[id]
-			if !set {
-				target = int(c.def * 100)
+		newest := cheapest(offers, false)
+		most := 0 // for a used one
+		if newest != nil {
+			most = int(float64(newest.Pence) * p.UsedUnder)
+		}
+		offers = slices.DeleteFunc(offers, func(o offer) bool { return o.Used && o.Pence > most })
+		newest = cheapest(offers, false) // DeleteFunc moved it
+
+		id := p.ID + "/new"
+		target, set := targets[id]
+		if !set {
+			target = int(p.Target * 100)
+		}
+		price, value := monitor.Cell{Text: "none", Tone: monitor.ToneMuted}, ""
+		if newest != nil {
+			price = monitor.Cell{Text: pounds(newest.Pence), URL: newest.URL}
+		}
+		if target > 0 {
+			value = pounds(target)
+		}
+		settings.Rows = append(settings.Rows, []monitor.Cell{
+			{Text: p.Name}, price,
+			{Text: value, Input: &monitor.Input{Action: "target", ID: id, Value: value, Hint: "e.g. 400"}},
+		})
+		hit := alert(id, p.Name, "your target is "+pounds(target), newest, target, alerted, now)
+		if low := lowest(history[p.ID]); hit == nil && newest != nil && low > 0 && newest.Pence <= low*98/100 {
+			hit = &monitor.Event{
+				Key: fmt.Sprintf("low/%s/%d", p.ID, newest.Pence), Time: now, URL: newest.URL, Priority: monitor.PriorityNormal,
+				Title: fmt.Sprintf("%s: lowest yet, %s", p.Name, pounds(newest.Pence)),
+				Body:  fmt.Sprintf("%s at %s. The lowest before was %s.", newest.Title, newest.Shop, pounds(low)),
 			}
-			if c.kind == "used" && p.EBay == "" {
-				continue
-			}
-			price := monitor.Cell{Text: "none", Tone: monitor.ToneMuted}
-			if c.o != nil {
-				price = monitor.Cell{Text: pounds(c.o.Pence), URL: c.o.URL}
-			}
-			value := ""
-			if target > 0 {
-				value = pounds(target)
-			}
-			settings.Rows = append(settings.Rows, []monitor.Cell{
-				{Text: p.Name + ", " + c.kind}, price,
-				{Text: value, Input: &monitor.Input{Action: "target", ID: id, Value: value, Hint: "e.g. 400"}},
-			})
-			hit := alert(id, p.Name, c.o, target, alerted, now)
-			if hit == nil && c.kind == "new" && c.o != nil && low > 0 && c.o.Pence <= low*98/100 {
-				hit = &monitor.Event{
-					Key: fmt.Sprintf("low/%s/%d", p.ID, c.o.Pence), Time: now, URL: c.o.URL, Priority: monitor.PriorityNormal,
-					Title: fmt.Sprintf("%s: lowest yet, %s", p.Name, pounds(c.o.Pence)),
-					Body:  fmt.Sprintf("%s at %s. The lowest before was %s.", c.o.Title, c.o.Shop, pounds(low)),
-				}
-			}
-			if hit != nil {
+		}
+		if hit != nil {
+			res.Events = append(res.Events, *hit)
+		}
+		if used := cheapest(offers, true); used != nil {
+			if hit := alert(p.ID+"/used", p.Name, "the cheapest new is "+pounds(newest.Pence), used, most, alerted, now); hit != nil {
 				res.Events = append(res.Events, *hit)
 			}
 		}
-		history[p.ID] = record(history[p.ID], now, newest, used)
+		history[p.ID] = record(history[p.ID], now, newest)
 
 		chip := monitor.Stat{Label: p.Name, Value: "none in stock", Tone: monitor.ToneMuted}
 		if newest != nil {
 			chip = monitor.Stat{Label: p.Name, Value: pounds(newest.Pence), Detail: newest.Shop, URL: newest.URL}
-			if t, set := targets[p.ID+"/new"]; (set && t > 0 && newest.Pence <= t) || (!set && newest.Pence <= int(p.Target*100)) {
+			if newest.Pence <= target {
 				chip.Tone = monitor.ToneGood
 			}
 		}
@@ -387,6 +390,9 @@ func (m *Monitor) gather(ctx context.Context, env monitor.Env, p Product, reads 
 	}
 	if p.EBay != "" {
 		for _, used := range []bool{false, true} {
+			if used && p.UsedUnder == 0 {
+				continue
+			}
 			shop := "eBay"
 			if used {
 				shop = "eBay used"
@@ -508,7 +514,7 @@ func host(link string) string {
 
 // alert is the event for o reaching its target, once until it's another 2%
 // cheaper, or has been back over the target.
-func alert(id, name string, o *offer, target int, alerted map[string]int, now time.Time) *monitor.Event {
+func alert(id, name, why string, o *offer, target int, alerted map[string]int, now time.Time) *monitor.Event {
 	if o == nil {
 		return nil
 	}
@@ -523,7 +529,7 @@ func alert(id, name string, o *offer, target int, alerted map[string]int, now ti
 	return &monitor.Event{
 		Key: fmt.Sprintf("target/%s/%d", id, now.Unix()), Time: now, URL: o.URL, Priority: monitor.PriorityHigh,
 		Title: fmt.Sprintf("%s for %s at %s", name, pounds(o.Pence), o.Shop),
-		Body:  fmt.Sprintf("%s (your target is %s).", o.Title, pounds(target)),
+		Body:  fmt.Sprintf("%s (%s).", o.Title, why),
 	}
 }
 
@@ -556,20 +562,16 @@ func lowest(days []day) int {
 	return low
 }
 
-// record notes today's cheapest prices, keeping the day's lowest.
-func record(days []day, now time.Time, newest, used *offer) []day {
+// record notes today's cheapest price, keeping the day's lowest.
+func record(days []day, now time.Time, newest *offer) []day {
 	today := now.In(london).Format(time.DateOnly)
 	if len(days) == 0 || days[len(days)-1].Day != today {
 		days = append(days, day{Day: today})
 	}
 	d := &days[len(days)-1]
-	keep := func(at *int, o *offer) {
-		if o != nil && (*at == 0 || o.Pence < *at) {
-			*at = o.Pence
-		}
+	if newest != nil && (d.New == 0 || newest.Pence < d.New) {
+		d.New = newest.Pence
 	}
-	keep(&d.New, newest)
-	keep(&d.Used, used)
 	return days[max(0, len(days)-keepDays):]
 }
 

@@ -79,7 +79,7 @@ func setup(t *testing.T, ebay bool) (*Monitor, *shop, monitor.Env, *time.Time) {
 	t.Cleanup(srv.Close)
 	p := map[string]any{
 		"id": "ram", "name": "64GB DDR4", "match": []string{`64 ?gb`, `ddr4`, `3600`, `2 ?x ?32`}, "exclude": []string{"sodimm"},
-		"min": 150, "max": 900, "target": 400, "usedTarget": 350, "follow": []string{kitID},
+		"min": 150, "max": 900, "target": 400, "usedUnder": 0.5, "follow": []string{kitID},
 		"sources": []map[string]string{{"shop": "Overclockers", "kind": "jsonld", "url": srv.URL + "/ram"}},
 	}
 	if ebay {
@@ -231,12 +231,14 @@ func TestEBay(t *testing.T) {
 	s.used = strings.Join([]string{
 		item("New seller 64GB 2x32GB DDR4 3600", "200", "0", "100", 3),
 		item("Bad seller 64GB 2x32GB DDR4 3600", "210", "0", "80", 5000),
-		item("Corsair 64GB 2 x 32GB DDR4 3600", "340", "5.80", "99.8", 900),
+		item("Corsair 64GB 2 x 32GB DDR4 3600", "200", "5.80", "99.8", 900),
+		item("Over half 64GB 2 x 32GB DDR4 3600", "205", "5.80", "99.8", 900),
 	}, ",")
 	r := poll(t, m, env)
-	assert.Equal(t, []string{"64GB DDR4 for £345.80 at eBay used: bob"}, titles(r))
-	assert.Equal(t, "https://www.ebay.co.uk/itm/340900", r.Events[0].URL)
+	assert.Equal(t, []string{"64GB DDR4 for £205.80 at eBay used: bob"}, titles(r))
+	assert.Equal(t, "https://www.ebay.co.uk/itm/200900", r.Events[0].URL)
 	assert.Equal(t, "£419.99", r.Summary[0].Value, "the chip is for new")
+	assert.Len(t, r.Blocks[1].Rows, 2, "used ones over half the new price aren't shown")
 	require.Len(t, s.filter, 2)
 	assert.Contains(t, s.filter[0], "price:[150..900],priceCurrency:GBP")
 }
