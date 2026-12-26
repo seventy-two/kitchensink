@@ -115,6 +115,29 @@
       "interval": "5m"
     },
     {
+      "type": "prices",
+      "title": "PC parts",
+      "interval": "2h",
+      "config": {
+        "ebay": { "clientId": "${EBAY_CLIENT_ID}", "clientSecret": "${EBAY_CLIENT_SECRET}" },
+        "products": [
+          {
+            "id": "5950x",
+            "name": "Ryzen 9 5950X",
+            "match": ["5950x"],
+            "exclude": ["bundle", "motherboard"],
+            "min": 120,
+            "max": 700,
+            "target": 300,
+            "ebay": "ryzen 9 5950x",
+            "sources": [
+              { "shop": "AWD-IT", "kind": "magento", "url": "https://www.awd-it.co.uk/catalogsearch/result/?q=5950x" }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "type": "farming",
       "title": "Farm runs",
       "interval": "30m",

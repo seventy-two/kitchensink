@@ -48,12 +48,33 @@ notification for each event.
 | `lights` | [Home Assistant](https://www.home-assistant.io)'s REST API: a checklist row per light (by its name in Home Assistant), switched from clients (below); the summary says how many are on, then a chip for each one that's on | nothing for light changes; one quiet event if Home Assistant can't be reached for `offlineAfter` (default 30 minutes) |
 | `away` | [Home Assistant](https://www.home-assistant.io)'s REST API and history, while switched on from its panel (below); a switch, then a table of what it watches | something watched coming on while nobody's home (motion, a light, the TV, music), high priority; Home Assistant or something watched being out of reach |
 | `geprices` | Old School RuneScape Grand Exchange prices from the [OSRS Wiki's real-time prices API](https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices): a chip per item, open and closed, with its latest price, the day's move and a chart of the day (15-minute averages of the API's 5-minute prices, fetched at most every 30 minutes per item). Items and alerts are changed in the panel's `settings` (below): a row per item with its price, its alert in a box (`150m`, `<150m` for a fall, `>2b` for a rise; `k`, `m`, `b`; with no `<` or `>` it's towards the target from today's price; empty for none) and a bin, then a box to add one by name (or a unique part of it, or its id), optionally followed by a target, e.g. `ascension crossbows 150m`. A change that can't be made (a name matching several items) is said at the top of the settings until the next. Prices are fetched at most once per `minFetch` (default 4m30s, so poll every 5m): one request per item for up to five, the whole list once for more, as the API's rules ask, with a User-Agent saying what's asking; the item list is fetched only to look up a name, once a day at most | the first trade at or past an item's target after it was set (a fall counts an instant-sell, a rise an instant-buy), at high priority; the alert then stays quiet until it's set again (enter it again, even unchanged) |
+| `prices` | what a few things cost across UK shops (below): a chip per product with the cheapest new one in stock, where, and a chart of its cheapest by day, then a table each of the cheapest listings, new, used and out of stock, with what each was before its last change. Targets are changed in the panel's `settings` | the cheapest new or used one reaching its target, at high priority, once until it's another 2% cheaper or has been back over it; a new one at least 2% under the lowest on record; a followed listing's price moving, or it going out of or back into stock |
 | `ai` | which language model each monitor that uses one (`calendar`, `groceries`, `mail`, `ebay`, `reverb`) asks: Gemini or Claude, and the model at each, chosen from drop-downs (below); a `background` monitor, so clients show it with their settings | nothing |
 
 Each monitor also returns a dashboard panel and a short summary (shown when
 space is short), polls on its own interval and can ask to be polled sooner
 (the NFL monitor polls every 30 seconds while a game is on, the fantasy
 monitor every 30 seconds while your players are playing).
+
+### Prices
+
+The `prices` monitor tracks `products`, each with an `id` (its key in the
+state, so keep it), a `name`, and `sources`: shops' own search or category
+pages, read as `jsonld` (a schema.org ItemList, e.g. Overclockers UK's
+categories), `magento` (a Magento shop's search, e.g. AWD-IT's) or `amazon`
+(its search; a price there may be a marketplace seller's). A listing counts
+if its title matches every regular expression in `match` and none in
+`exclude`, and it's between `min` and `max` pounds. `ebay` searches eBay's
+Browse API too, new and used apart, with the `ebay` keyset's `clientId` and
+`clientSecret`: Buy It Now, in the UK, postage included, from sellers with at
+least `minFeedback` percent (default 98) and a score of `minSales` (default
+100). `target` and `usedTarget` are the prices to alert at until changed from
+a client, and `follow` lists parts of the URLs of particular listings to hear
+about whenever they change.
+
+Shops are read at most once per `minFetch` (default an hour). One that
+refuses, or answers with a browser check, is said under the tables and left
+until the next check; its last prices stand in for 36 hours.
 
 ### Fantasy
 
